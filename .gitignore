@@ -1,0 +1,17 @@
+# Java / Maven
+target/
+*.jar
+*.war
+
+# IntelliJ IDEA
+.idea/
+*.iml
+
+# Node / React (for Stage 4)
+node_modules/
+dist/
+
+# Environment & OS files
+.env
+.DS_Store
+Thumbs.db

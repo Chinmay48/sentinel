@@ -1,0 +1,38 @@
+services:
+  sentinel-db:
+    image: postgres:17-alpine
+    container_name: sentinel-postgres
+    environment:
+      POSTGRES_DB: sentinel_db
+      POSTGRES_USER: sentinel
+      POSTGRES_PASSWORD: sentinel_dev_password
+    ports:
+      - "5433:5432"
+    volumes:
+      - sentinel_pgdata:/var/lib/postgresql/data
+
+  paycore-db:
+    image: postgres:17-alpine
+    container_name: paycore-postgres
+    environment:
+      POSTGRES_DB: paycore_db
+      POSTGRES_USER: paycore
+      POSTGRES_PASSWORD: paycore_dev_password
+    ports:
+      - "5434:5432"
+    volumes:
+      - paycore_pgdata:/var/lib/postgresql/data
+
+  sentinel-redis:
+    image: redis:7-alpine
+    container_name: sentinel-redis
+    command: redis-server --maxmemory 256mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6379:6379"
+    volumes:
+      - sentinel_redisdata:/data
+
+volumes:
+  sentinel_pgdata:
+  paycore_pgdata:
+  sentinel_redisdata:
