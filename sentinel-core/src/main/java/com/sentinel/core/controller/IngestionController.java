@@ -2,11 +2,13 @@ package com.sentinel.core.controller;
 
 import com.sentinel.core.dto.TelemetryIngestRequest;
 import com.sentinel.core.dto.TelemetryIngestResponse;
+import com.sentinel.core.model.entity.Incident;
 import com.sentinel.core.model.entity.MonitoredApp;
 import com.sentinel.core.model.entity.TelemetryEvent;
 import com.sentinel.core.repository.TelemetryEventRepository;
 import com.sentinel.core.security.ApiKeyAuthFilter;
 import com.sentinel.core.security.PiiRedactor;
+import com.sentinel.core.service.AnomalyDetectionService;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/ingest")
@@ -24,20 +27,18 @@ public class IngestionController {
 
     private final TelemetryEventRepository telemetryEventRepository;
     private final PiiRedactor piiRedactor;
+    private final AnomalyDetectionService anomalyDetectionService;
 
     @PostMapping
     public ResponseEntity<TelemetryIngestResponse> ingest(
             @Valid @RequestBody TelemetryIngestRequest request,
             HttpServletRequest httpRequest) {
 
-        // 1. Retrieve the verified app attached earlier by ApiKeyAuthFilter
         MonitoredApp app = (MonitoredApp) httpRequest.getAttribute(ApiKeyAuthFilter.AUTHENTICATED_APP_ATTR);
 
-        // 2. Scrub sensitive fields (passwords, JWTs, emails, account numbers) before saving
         Map<String, Object> cleanPayload = piiRedactor.redactMap(request.payload());
         String cleanUser = piiRedactor.redactText(request.userIdentifier());
 
-        // 3. Persist the sanitized telemetry event into PostgreSQL
         TelemetryEvent event = TelemetryEvent.builder()
                 .app(app)
                 .layer(request.layer())
@@ -51,8 +52,13 @@ public class IngestionController {
 
         TelemetryEvent saved = telemetryEventRepository.save(event);
 
-        // (In the next step, we will plug in the Redis Anomaly Engine right here!)
+        // Evaluate deterministic Redis rules in < 2 ms
+        Optional<Incident> triggeredIncident = anomalyDetectionService.evaluate(saved);
+
+        boolean triggered = triggeredIncident.isPresent();
+        Long incidentId = triggeredIncident.map(Incident::getId).orElse(null);
+
         return ResponseEntity.status(HttpStatus.ACCEPTED)
-                .body(new TelemetryIngestResponse(saved.getId(), "INGESTED", false, null));
+                .body(new TelemetryIngestResponse(saved.getId(), "INGESTED", triggered, incidentId));
     }
 }
