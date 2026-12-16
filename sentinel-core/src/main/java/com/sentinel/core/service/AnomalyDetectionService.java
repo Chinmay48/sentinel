@@ -1,5 +1,6 @@
 package com.sentinel.core.service;
 
+import com.sentinel.core.agent.IncidentInvestigationService;
 import com.sentinel.core.model.entity.Incident;
 import com.sentinel.core.model.entity.TelemetryEvent;
 import com.sentinel.core.model.enums.IncidentStatus;
@@ -20,6 +21,7 @@ public class AnomalyDetectionService {
 
     private final StringRedisTemplate redisTemplate;
     private final IncidentRepository incidentRepository;
+    private final IncidentInvestigationService incidentInvestigationService;
 
     private static final List<IncidentStatus> ACTIVE_STATUSES = List.of(
             IncidentStatus.OPEN,
@@ -93,7 +95,6 @@ public class AnomalyDetectionService {
 
         Long appId = event.getApp().getId();
 
-        // Avoid creating duplicate incidents if this attack is already being tracked
         Optional<Incident> existing = incidentRepository
                 .findFirstByAppIdAndTriggerRuleAndTargetIdentifierAndStatusIn(
                         appId, triggerRule, targetIdentifier, ACTIVE_STATUSES);
@@ -117,6 +118,11 @@ public class AnomalyDetectionService {
                 .auditTrailJson(new ArrayList<>(List.of(initialAudit)))
                 .build();
 
-        return Optional.of(incidentRepository.save(newIncident));
+        Incident saved = incidentRepository.save(newIncident);
+
+        // Hand off to local Ollama (qwen3:4b) in the background
+        incidentInvestigationService.investigateAsync(saved.getId());
+
+        return Optional.of(saved);
     }
 }
