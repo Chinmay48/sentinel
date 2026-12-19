@@ -10,11 +10,9 @@ import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 @Slf4j
@@ -34,24 +32,27 @@ public class IncidentInvestigationService {
     }
 
     @Async("aiInvestigationExecutor")
-    @Transactional
     public void investigateAsync(Long incidentId) {
+        log.info(">>> [AI Agent] Starting investigation for Incident #{}", incidentId);
+
         Incident incident = incidentRepository.findById(incidentId).orElse(null);
         if (incident == null || incident.getStatus() != IncidentStatus.OPEN) {
+            log.warn(">>> [AI Agent] Incident #{} not found or not OPEN", incidentId);
             return;
         }
 
+        // Save INVESTIGATING immediately so the UI sees live progress
         incident.setStatus(IncidentStatus.INVESTIGATING);
         incidentRepository.save(incident);
 
         try {
             String systemPrompt = """
                     You are Sentinel, an autonomous financial security and SRE root-cause investigator.
-                    Always call your available read-only investigation tools first to inspect all telemetry layers
-                    (Security, Transaction, Infrastructure, Network, Application) before reaching a conclusion.
+                    Always call your available read-only investigation tools first to inspect telemetry layers
+                    before reaching a conclusion.
                     
                     Rules:
-                    1. Separate hard facts retrieved from tools (observedFacts) from your analytical theory (hypothesis).
+                    1. Separate hard facts retrieved from tools (observedFacts) from your theory (hypothesis).
                     2. Check if high error rates are caused by DB/Infra bottlenecks rather than cyberattacks.
                     3. Check user context (approvedVpn / knownTravel) before recommending blocking a user on impossible travel.
                     4. Choose recommendedAction strictly from: BLOCK_IP, FREEZE_WALLET, TERMINATE_IDLE_DB_SESSIONS, or DISMISS_FALSE_ALARM.
@@ -64,7 +65,7 @@ public class IncidentInvestigationService {
                     - Initial Severity: %s
                     - Target Identifier: %s
                     
-                    Call the relevant tools using appId=%d and targetIdentifier='%s', then return your structured JSON verdict.
+                    Call the relevant tools using appId=%d and targetIdentifier='%s', then return your structured JSON verdict. /no_think
                     """,
                     incident.getId(),
                     incident.getApp().getId(),
@@ -82,9 +83,11 @@ public class IncidentInvestigationService {
 
             if (verdict != null) {
                 applyVerdict(incident, verdict);
+                log.info(">>> [AI Agent] Completed Incident #{} -> Action: {}, Confidence: {}",
+                        incidentId, verdict.recommendedAction(), verdict.confidenceScore());
             }
         } catch (Exception ex) {
-            log.error("AI investigation failed for incident {}: {}", incidentId, ex.getMessage());
+            log.error(">>> [AI Agent] Failed for Incident #{}: {}", incidentId, ex.getMessage(), ex);
             recordFallback(incident, ex.getMessage());
         }
     }
@@ -106,7 +109,7 @@ public class IncidentInvestigationService {
 
         Map<String, Object> auditEntry = new LinkedHashMap<>();
         auditEntry.put("timestamp", Instant.now().toString());
-        auditEntry.put("actor", "OLLAMA_QWEN3_4B");
+        auditEntry.put("actor", "qwen2.5:1.5b");
         auditEntry.put("action", "AI_INVESTIGATION_COMPLETED");
         auditEntry.put("recommendedAction", verdict.recommendedAction());
         auditEntry.put("confidenceScore", verdict.confidenceScore());
